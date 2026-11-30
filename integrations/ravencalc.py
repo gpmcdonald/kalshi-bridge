@@ -6,8 +6,8 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from providers import NoRedirect
-from server import create_app, error, handle
+from bridge.providers import NoRedirect
+from bridge.server import create_app, error, handle
 
 TOOL_NAME = "ravencalc_differentiate_monomial"
 COMPUTE_URL = "http://127.0.0.1:8791/api/compute"
