@@ -20,7 +20,7 @@ nonzero. For a trusted remote bridge, set `BRIDGE_EXAMPLE_URL` to its HTTPS
    `watch_schedule.py`.
 2. Replace the tool name and arguments in `run_bridge_sync`. For example,
    `run_bridge_sync("get_exchange_schedule", {})`. Use
-   [the Python recipes](../PYTHON_EXAMPLES.md) to find valid tools and arguments.
+   [the Python recipes](../examples/PYTHON_EXAMPLES.md) to find valid tools and arguments.
 3. From the repo root, test it with fixtures, using
    `python -m monitors.watch_schedule`. Check the source label and confirm
    that missing credentials or an unavailable bridge produce a nonzero exit.

@@ -5,25 +5,38 @@ It exposes read-only Kalshi Predictions, perps, and CF Benchmarks tools. It does
 not submit orders, read portfolios, create alerts, or transfer funds. No Node.js,
 Claude Code, or MCP SDK is needed.
 
-See the [runnable Python recipes](PYTHON_EXAMPLES.md) and the
-[sync, async, and TypeScript comparison](SYNC_ASYNC_TYPESCRIPT.md). For how the
+See the [runnable Python recipes](examples/PYTHON_EXAMPLES.md) and the
+[sync, async, and TypeScript comparison](examples/SYNC_ASYNC_TYPESCRIPT.md). For how the
 API, Claude, CI, and the local Docker demo fit together, see the
-[architecture and CI guide](ARCHITECTURE_AND_CI.md). To try the same MCP server with a local model,
+[architecture and CI guide](docs/ARCHITECTURE_AND_CI.md). To try the same MCP server with a local model,
 see the [Transformers CUDA client](clients/README.md).
 
-## Project map
+## Start here
 
-- [clients/](clients/README.md): local-model client, model setup, and how to add another backend.
-- [integrations/](integrations/README.md): RavenCalc plus instructions for adding a service.
-- [monitors/](monitors/README.md): one-shot scripts that call a tool without a model.
-- Root: the bridge server, provider adapters, Python and TypeScript protocol examples, and tests. Existing entry points stay here to preserve their commands and imports.
+Pick a folder below. Its README lists the files, what they do, and how to run,
+extend, or upgrade that part of the project. Run commands from the repository
+root unless the folder says otherwise.
+
+| If you want to learn… | Go here |
+| --- | --- |
+| How FastAPI serves MCP and how tools read data | [bridge/](bridge/README.md) |
+| How requests work in sync Python, async Python, and TypeScript | [examples/](examples/README.md) |
+| How to use a local model with PyTorch CUDA | [clients/](clients/README.md) |
+| How to connect another service like RavenCalc | [integrations/](integrations/README.md) |
+| How to check something without prompting a model | [monitors/](monitors/README.md) |
+| What to install and why | [requirements/](requirements/README.md) |
+| How the pieces fit together and which tools exist | [docs/](docs/README.md) |
+| How to run the local Docker demo | [deployment/](deployment/README.md) |
+| How to test a change | [tests/](tests/README.md) and [GitHub Actions](.github/README.md) |
+| What the old JavaScript prototype did | [legacy-js/](legacy-js/README.md) |
+| Which licenses apply | [legal/](legal/README.md) |
 
 ## 1. Add the hosted bridge to the Claude app (Desktop or web)
 
 Set `DEMO_FIXTURES=1` for a credential-free first run. Set `BRIDGE_TOKEN` to a new 64-character hex string. Generate one locally
 with `python -c "import secrets; print(secrets.token_hex(32))"`. In a trusted
-environment, first install `python -m pip install -r requirements.txt`,
-then run `python server.py`. FastAPI runs on Uvicorn and binds to `127.0.0.1:8787` by default
+environment, first install `python -m pip install -r requirements/requirements.txt`,
+then run `python -m bridge.server`. FastAPI runs on Uvicorn and binds to `127.0.0.1:8787` by default
 and requires the token. Place a rate-limited HTTPS reverse proxy in front
 of `/mcp`, forward the Authorization header, and don't log it. An explicit
 `BRIDGE_ALLOWED_ORIGINS` list is available for clients that send an Origin
@@ -45,7 +58,7 @@ of data entitlements before offering a shared deployment.
 
 The bridge offers **51 read-only tools**, including all **45 unauthenticated
 Predictions GET operations** in the supplied Kalshi 3.38.0 specification.
-See [API coverage](COVERAGE.md) for every route and what is not exposed.
+See [API coverage](docs/COVERAGE.md) for every route and what is not exposed.
 
 - Exchange and fees: status, schedule, freshness timestamp, and series/event fee changes.
 - Discovery: series, markets, events, milestones, collections, targets, and search filters.
@@ -68,8 +81,8 @@ and market `EXAMPLE-MARKET`. The fixtures are illustrative and not a live feed.
 From the project directory:
 
 ```sh
-python -m pip install -r requirements-dev.txt
-python -m unittest -v
+python -m pip install -r requirements/requirements-dev.txt
+python -m unittest discover -s tests -v
 ```
 
 Use a virtual environment for the install. MCP over stdio works with the Python standard library in fixture mode.
@@ -88,7 +101,7 @@ Enable the bundled fake data before starting Claude Code:
 From the project directory, register the process:
 
 ```sh
-claude mcp add --transport stdio market-data -- python ./server.py --stdio
+claude mcp add --transport stdio market-data -- python -m bridge.server --stdio
 ```
 
 Use `python3` or the absolute path to your virtual environment's Python if
@@ -120,7 +133,7 @@ account and Claude's hosted connection were not used to run the tests.
 
 For fixture samples, no extra install is needed. Try “Sample public trades for
 EXAMPLE-MARKET and say if it's synthetic.” For live samples, install
-`requirements-websocket.txt` and configure a dedicated Kalshi market-data key
+`requirements/requirements-websocket.txt` and configure a dedicated Kalshi market-data key
 using `KALSHI_WS_KEY_ID` and `KALSHI_WS_PRIVATE_KEY_FILE` on the server.
 The key must match `KALSHI_ENV`. Kalshi [requires an authenticated handshake](https://docs.kalshi.com/getting_started/quick_start_websockets)
 even for public feed messages. Each call filters to 1–10 selected markets, waits
@@ -135,8 +148,12 @@ incomplete series presented as complete.
 
 ## License and provider data
 
-The original code and documentation are [MIT licensed](LICENSE).
+The original code and documentation are [MIT licensed](legal/LICENSE).
 That license doesn't grant rights to provider data, APIs, names, or logos.
 The fixtures are synthetic. This is an independent project and is not
 endorsed by either provider. Check applicable terms and entitlements before
 hosting or redistributing provider data.
+
+Keep local environments outside the checkout or inside a folder that ignores
+them. Pass secrets through the environment or a secret manager; do not create
+credential files at the repository root.

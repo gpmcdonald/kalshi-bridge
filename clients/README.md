@@ -5,8 +5,9 @@ client layer: it discovers tools, validates a tool request from the model, calls
 the bridge, and sends the result back for a plain-language answer.
 
 ## Transformers on PyTorch CUDA
+See [cuda/](cuda/README.md) for the inference source and CUDA build notes.
 
-`transformers_cuda.py` uses a local chat model directory. It requires a
+`cuda/transformers_cuda.py` uses a local chat model directory. It requires a
 CUDA-enabled PyTorch build that supports your GPU, plus Transformers 5.x and
 Accelerate. Install PyTorch separately using the [official selector](https://pytorch.org/get-started/locally/)
 for your machine, then install the client packages in the same environment:
@@ -22,7 +23,7 @@ This client does not download weights, run remote model code, or fall back to CP
 Run from the repo root, with the bridge running and `BRIDGE_TOKEN` set:
 
 ```sh
-python -m clients.transformers_cuda --model /path/to/local/model "Check exchange status and say whether this is fixture data."
+python -m clients.cuda.transformers_cuda --model /path/to/local/model "Check exchange status and say whether this is fixture data."
 ```
 
 For math, start the [RavenCalc integration](../integrations/README.md), set

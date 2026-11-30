@@ -3,7 +3,7 @@
 import json
 import sys
 
-from endpoint_examples import run_bridge_sync
+from examples.endpoint_examples import run_bridge_sync
 
 
 def main():
