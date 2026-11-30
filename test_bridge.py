@@ -1,16 +1,14 @@
 import base64
-import http.client
 import json
 import os
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 
 from providers import BENCHMARKS, DEMO, FIXTURE, MARKETS, PROD, Reader, kalshi_headers
-from server import handle, make_http_server
+from server import create_app, handle
 
 
 def rpc(method, params=None, req_id=1):
@@ -88,36 +86,30 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in b["result"]["tools"]))
         self.assertEqual(json.loads(c["result"]["content"][0]["text"])["source"], FIXTURE)
 
-    def test_http_transport_and_access_controls(self):
+    def test_fastapi_transport_and_access_controls(self):
+        from fastapi.testclient import TestClient
         reader, token = Reader({"DEMO_FIXTURES": "1"}), "a" * 64
         with self.assertRaises(ValueError):
-            make_http_server(reader, "too short", 0)
-        with make_http_server(reader, token, 0) as server:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            def send(body, extra=None, method="POST"):
-                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
-                try:
-                    conn.request(method, "/mcp", json.dumps(body), headers={
-                        "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-                        **(extra or {})})
-                    res = conn.getresponse()
-                    return res.status, res.read()
-                finally:
-                    conn.close()
-            try:
-                auth = {"Authorization": "Bearer " + token}
-                self.assertEqual(send(rpc("tools/list"))[0], 401)
-                self.assertEqual(send(rpc("tools/list"), {**auth, "Origin": "https://elsewhere.example"})[0], 403)
-                self.assertEqual(send({}, auth, method="GET")[0], 405)
-                self.assertEqual(send(rpc("ping"), {**auth, "MCP-Protocol-Version": "bad"})[0], 400)
-                self.assertEqual(send({"jsonrpc": "2.0", "method": "notifications/initialized"}, auth)[0], 202)
-                status, data = send(rpc("tools/call", {"name": "list_perps"}), auth)
-                self.assertEqual(status, 200)
-                self.assertEqual(json.loads(json.loads(data)["result"]["content"][0]["text"])["source"], FIXTURE)
-            finally:
-                server.shutdown()
-                thread.join(3)
+            create_app(reader, "too short")
+        auth = {"Authorization": "Bearer " + token}
+        with TestClient(create_app(reader, token)) as client:
+            self.assertEqual(client.post("/mcp", json=rpc("tools/list")).status_code, 401)
+            self.assertEqual(client.post("/mcp", json=rpc("ping"), headers={
+                **auth, "Origin": "https://elsewhere.example"}).status_code, 403)
+            self.assertEqual(client.get("/mcp", headers=auth).status_code, 405)
+            self.assertEqual(client.post("/mcp", json=rpc("ping"), headers={
+                **auth, "MCP-Protocol-Version": "bad"}).status_code, 400)
+            self.assertEqual(client.post("/mcp", json={"jsonrpc": "2.0",
+                "method": "notifications/initialized"}, headers=auth).status_code, 202)
+            self.assertEqual(client.post("/mcp", content=b"{}", headers=auth).status_code, 415)
+            self.assertEqual(client.post("/mcp", content=b"x" * 16385, headers={
+                **auth, "Content-Type": "application/json"}).status_code, 413)
+            self.assertEqual(client.get("/docs").status_code, 404)
+            listing = client.post("/mcp", json=rpc("tools/list"), headers=auth)
+            self.assertEqual(len(listing.json()["result"]["tools"]), 2)
+            data = client.post("/mcp", json=rpc("tools/call", {"name": "list_perps"}), headers=auth)
+            self.assertEqual(data.status_code, 200)
+            self.assertEqual(json.loads(data.json()["result"]["content"][0]["text"])["source"], FIXTURE)
 
 
 if __name__ == "__main__":

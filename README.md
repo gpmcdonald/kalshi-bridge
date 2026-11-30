@@ -1,6 +1,6 @@
 # Kalshi Bridge
 
-A hand-written Python 3.10+ MCP teaching project. It exposes only two
+A hand-written Python 3.10+ / FastAPI MCP teaching project. It exposes only two
 read-only tools: `list_perps` and `get_index_value`. It does not submit
 orders, read portfolios, create alerts, or transfer funds. No Node.js or
 MCP SDK is needed.
@@ -10,13 +10,13 @@ MCP SDK is needed.
 From the project directory:
 
 ```sh
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 python -m unittest -v
 ```
 
-Use a virtual environment for the install. The bridge's fixture mode and
-direct CF Benchmarks route use only the Python standard library;
-`cryptography` is needed for live Kalshi signing and the signing tests.
+Use a virtual environment for the install. MCP over stdio works with the Python standard library in fixture mode.
+FastAPI and Uvicorn serve the hosted HTTP endpoint.
+`cryptography` is used for live Kalshi signing and signing tests.
 
 ## 2. Connect locally to Claude Code
 
@@ -44,7 +44,8 @@ The fixture result says **FIXTURE - NOT LIVE**.
 
 Set `BRIDGE_TOKEN` to a new 64-character hex string. Generate one locally
 with `python -c "import secrets; print(secrets.token_hex(32))"`. In a trusted
-environment, run `python server.py`. It binds to `127.0.0.1:8787` by default
+environment, first install `python -m pip install -r requirements.txt`,
+then run `python server.py`. FastAPI runs on Uvicorn and binds to `127.0.0.1:8787` by default
 and requires the token. Place a rate-limited HTTPS reverse proxy in front
 of `/mcp`, forward the Authorization header, and don't log it. An explicit
 `BRIDGE_ALLOWED_ORIGINS` list is available for clients that send an Origin
@@ -58,7 +59,7 @@ fixtures first.
 
 This is a small, stateless Streamable HTTP teaching implementation of
 `initialize`, `ping`, `tools/list`, and `tools/call`. It does not expose an SSE
-stream. Use a production HTTP server, managed authentication, and a review
+stream. Use managed authentication and a review
 of data entitlements before offering a shared deployment.
 
 ## 4. Switch on live data

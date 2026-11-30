@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from providers import INDEX_IDS, Reader
 
@@ -74,71 +73,58 @@ def handle(raw, reader):
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
 
-def make_http_server(reader, token, port=8787, origins=()):
+def create_app(reader=None, token=None, origins=()):
+    """Serve the hand-written MCP messages over FastAPI."""
+    from fastapi import FastAPI
+    from starlette.concurrency import run_in_threadpool
+    from starlette.requests import ClientDisconnect, Request
+    from starlette.responses import JSONResponse, Response
+
     if not re.fullmatch(r"[0-9a-fA-F]{64}", token or ""):
         raise ValueError("Set BRIDGE_TOKEN to 32 random bytes encoded as hex")
     authorization = ("Bearer " + token).encode()
     origins = frozenset(origins)
+    app = FastAPI(title="Kalshi Bridge", docs_url=None, redoc_url=None, openapi_url=None)
+    reader = Reader() if reader is None else reader
 
-    class Handler(BaseHTTPRequestHandler):
-        def setup(self):
-            super().setup()
-            self.connection.settimeout(10)
+    def respond(status, result=None, headers=None):
+        headers = {"Cache-Control": "no-store", **(headers or {})}
+        if result is None:
+            return Response(status_code=status, headers=headers)
+        return JSONResponse(result, status_code=status, headers=headers)
 
-        def log_message(self, *_args):
-            pass
-
-        def respond(self, code, result=None, headers=()):
-            data = b"" if result is None else json.dumps(result).encode()
-            self.send_response(code)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(data)))
-            if data:
-                self.send_header("Content-Type", "application/json")
-            for key, value in headers:
-                self.send_header(key, value)
-            self.end_headers()
-            if data:
-                self.wfile.write(data)
-
-        def authorized(self):
-            if self.path != "/mcp":
-                self.respond(404)
-            elif "Origin" in self.headers and self.headers["Origin"] not in origins:
-                self.respond(403)
-            elif not hmac.compare_digest(self.headers.get("Authorization", "").encode(), authorization):
-                self.respond(401, headers=(("WWW-Authenticate", "Bearer"),))
-            else:
-                return True
-            return False
-
-        def do_GET(self):
-            if self.authorized():
-                self.respond(405, headers=(("Allow", "POST, GET"),))
-
-        do_DELETE = do_GET
-
-        def do_POST(self):
-            if not self.authorized():
-                return
-            version = self.headers.get("MCP-Protocol-Version")
-            if version is not None and version not in VERSIONS:
-                return self.respond(400)
-            if self.headers.get_content_type() != "application/json":
-                return self.respond(415)
-            length = self.headers.get("Content-Length", "")
-            if not re.fullmatch(r"[0-9]{1,8}", length):
-                return self.respond(411)
+    @app.api_route("/mcp", methods=["GET", "POST", "DELETE"])
+    async def mcp(request: Request):
+        if "origin" in request.headers and request.headers["origin"] not in origins:
+            return respond(403)
+        if not hmac.compare_digest(request.headers.get("authorization", "").encode(), authorization):
+            return respond(401, headers={"WWW-Authenticate": "Bearer"})
+        if request.method != "POST":
+            return respond(405, headers={"Allow": "POST"})
+        version = request.headers.get("mcp-protocol-version")
+        if version is not None and version not in VERSIONS:
+            return respond(400)
+        kind = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if kind != "application/json":
+            return respond(415)
+        length = request.headers.get("content-length")
+        if length is not None:
+            if not re.fullmatch(r"[0-9]{1,10}", length):
+                return respond(400)
             if int(length) > MAX_BODY:
-                return self.respond(413)
-            raw = self.rfile.read(int(length))
-            result = handle(raw, reader)
-            if result is None:
-                self.respond(202)
-            else:
-                self.respond(200, result)
+                return respond(413)
+        raw = bytearray()
+        try:
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > MAX_BODY:
+                    return respond(413)
+                raw.extend(chunk)
+        except ClientDisconnect:
+            return respond(400)
+        result = await run_in_threadpool(handle, raw, reader)
+        return respond(202) if result is None else respond(200, result)
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return app
 
 
 def main():
@@ -154,14 +140,14 @@ def main():
         return
     origins = [x.strip() for x in os.environ.get("BRIDGE_ALLOWED_ORIGINS", "").split(",") if x.strip()]
     try:
-        with make_http_server(reader, os.environ.get("BRIDGE_TOKEN"),
-                              int(os.environ.get("PORT", 8787)), origins) as server:
-            print(f"MCP listening at http://127.0.0.1:{server.server_port}/mcp", file=sys.stderr)
-            server.serve_forever()
+        import uvicorn
+        app = create_app(reader, os.environ.get("BRIDGE_TOKEN"), origins)
+        port = int(os.environ.get("PORT", 8787))
+    except ImportError:
+        parser.error("Install requirements.txt to run the FastAPI server")
     except ValueError as exc:
         parser.error(str(exc))
-    except KeyboardInterrupt:
-        pass
+    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)
 
 
 if __name__ == "__main__":
