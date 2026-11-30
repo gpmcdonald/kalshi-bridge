@@ -1,0 +1,14 @@
+**
+!bridge/
+!bridge/__init__.py
+!bridge/server.py
+!bridge/providers.py
+!bridge/predictions.py
+!bridge/public_catalog.py
+!bridge/public_socket.py
+!requirements/
+!requirements/requirements.txt
+!deployment/
+!deployment/Dockerfile
+!deployment/__init__.py
+!deployment/demo_container.py
