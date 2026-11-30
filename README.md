@@ -9,7 +9,14 @@ See the [runnable Python recipes](PYTHON_EXAMPLES.md) and the
 [sync, async, and TypeScript comparison](SYNC_ASYNC_TYPESCRIPT.md). For how the
 API, Claude, CI, and the local Docker demo fit together, see the
 [architecture and CI guide](ARCHITECTURE_AND_CI.md). To try the same MCP server with a local model,
-see the [Ollama client example](OTHER_MODELS.md).
+see the [Transformers CUDA client](clients/README.md).
+
+## Project map
+
+- [clients/](clients/README.md): local-model client, model setup, and how to add another backend.
+- [integrations/](integrations/README.md): RavenCalc plus instructions for adding a service.
+- [monitors/](monitors/README.md): one-shot scripts that call a tool without a model.
+- Root: the bridge server, provider adapters, Python and TypeScript protocol examples, and tests. Existing entry points stay here to preserve their commands and imports.
 
 ## 1. Add the hosted bridge to the Claude app (Desktop or web)
 

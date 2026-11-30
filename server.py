@@ -98,7 +98,7 @@ def handle(raw, reader):
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
 
-def create_app(reader=None, token=None, origins=()):
+def create_app(reader=None, token=None, origins=(), *, rpc_handler=handle):
     """Serve the hand-written MCP messages over FastAPI."""
     from fastapi import FastAPI
     from starlette.concurrency import run_in_threadpool
@@ -146,7 +146,7 @@ def create_app(reader=None, token=None, origins=()):
                 raw.extend(chunk)
         except ClientDisconnect:
             return respond(400)
-        result = await run_in_threadpool(handle, raw, reader)
+        result = await run_in_threadpool(rpc_handler, raw, reader)
         return respond(202) if result is None else respond(200, result)
 
     return app
