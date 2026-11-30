@@ -45,7 +45,7 @@ def main():
                 if exc.code != 401:
                     raise SystemExit(f"Expected HTTP 401 without authorization; got {exc.code}") from None
             break
-        except URLError:
+        except (URLError, ConnectionError, TimeoutError):
             if attempt == 39:
                 raise SystemExit("Demo did not start on 127.0.0.1:8787") from None
             time.sleep(0.5)
