@@ -8,7 +8,8 @@ Claude Code, or MCP SDK is needed.
 See the [runnable Python recipes](PYTHON_EXAMPLES.md) and the
 [sync, async, and TypeScript comparison](SYNC_ASYNC_TYPESCRIPT.md). For how the
 API, Claude, CI, and the local Docker demo fit together, see the
-[architecture and CI guide](ARCHITECTURE_AND_CI.md).
+[architecture and CI guide](ARCHITECTURE_AND_CI.md). To try the same MCP server with a local model,
+see the [Ollama client example](OTHER_MODELS.md).
 
 ## 1. Add the hosted bridge to the Claude app (Desktop or web)
 
