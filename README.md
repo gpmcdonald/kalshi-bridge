@@ -5,6 +5,9 @@ It exposes read-only Kalshi Predictions, perps, and CF Benchmarks tools. It does
 not submit orders, read portfolios, create alerts, or transfer funds. No Node.js,
 Claude Code, or MCP SDK is needed.
 
+See the [runnable Python recipes](PYTHON_EXAMPLES.md) and the
+[sync, async, and TypeScript comparison](SYNC_ASYNC_TYPESCRIPT.md).
+
 ## 1. Add the hosted bridge to the Claude app (Desktop or web)
 
 Set `DEMO_FIXTURES=1` for a credential-free first run. Set `BRIDGE_TOKEN` to a new 64-character hex string. Generate one locally
