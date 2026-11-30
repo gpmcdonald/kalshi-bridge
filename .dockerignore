@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!requirements.txt
+!demo_container.py
+!server.py
+!providers.py
+!predictions.py
+!public_catalog.py
+!public_socket.py

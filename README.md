@@ -6,7 +6,9 @@ not submit orders, read portfolios, create alerts, or transfer funds. No Node.js
 Claude Code, or MCP SDK is needed.
 
 See the [runnable Python recipes](PYTHON_EXAMPLES.md) and the
-[sync, async, and TypeScript comparison](SYNC_ASYNC_TYPESCRIPT.md).
+[sync, async, and TypeScript comparison](SYNC_ASYNC_TYPESCRIPT.md). For how the
+API, Claude, CI, and the local Docker demo fit together, see the
+[architecture and CI guide](ARCHITECTURE_AND_CI.md).
 
 ## 1. Add the hosted bridge to the Claude app (Desktop or web)
 
