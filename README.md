@@ -30,24 +30,14 @@ of data entitlements before offering a shared deployment.
 
 ## 2. Read-only tool reference
 
-All paths below are relative to Kalshi's [Predictions REST API](https://docs.kalshi.com/llms.txt)
-base `/trade-api/v2`.
+The bridge offers **51 read-only tools**, including all **45 unauthenticated
+Predictions GET operations** in the supplied Kalshi 3.38.0 specification.
+See [API coverage](COVERAGE.md) for every route and what is not exposed.
 
-| Claude tool | GET route |
-| --- | --- |
-| `get_exchange_status` | `/exchange/status` |
-| `get_exchange_schedule` | `/exchange/schedule` |
-| `get_user_data_timestamp` | `/exchange/user_data_timestamp` (freshness timestamp only, no account data) |
-| `get_series_fee_changes` | `/series/fee_changes` |
-| `get_series` | `/series/{series_ticker}` |
-| `list_series` | `/series` |
-| `get_market` | `/markets/{ticker}` |
-| `list_markets` | `/markets` |
-| `get_trades` | `/markets/trades` (public market activity, not personal fills) |
-| `get_market_orderbook` | `/markets/{ticker}/orderbook` |
-| `get_market_orderbooks` | `/markets/orderbooks` |
-| `get_market_candlesticks` | `/series/{series_ticker}/markets/{ticker}/candlesticks` |
-| `get_market_candlesticks_batch` | `/markets/candlesticks` |
+- Exchange and fees: status, schedule, freshness timestamp, and series/event fee changes.
+- Discovery: series, markets, events, milestones, collections, targets, and search filters.
+- Data: single and batch order books, public trades, candles, live data, weather, and historical endpoints.
+- Other feeds: perps listings, CF Benchmarks indices/latest/history, and short public WebSocket samples.
 
 Candlesticks need a start and end in **Unix seconds** and an interval of 1, 60,
 or 1440 minutes. The bridge caps a candle request to 500 periods across up to ten
@@ -112,6 +102,23 @@ Set `KALSHI_ENV=production` for production data; the public Predictions methods 
 Provider credentials stay on the bridge. Never put them in Claude, URLs,
 Git, or logs. Test results use fixture data and generated test keys; a live
 account and Claude's hosted connection were not used to run the tests.
+
+### Optional: sample Kalshi's public WebSocket feeds
+
+For fixture samples, no extra install is needed. Try “Sample public trades for
+EXAMPLE-MARKET and say if it's synthetic.” For live samples, install
+`requirements-websocket.txt` and configure a dedicated Kalshi market-data key
+using `KALSHI_WS_KEY_ID` and `KALSHI_WS_PRIVATE_KEY_FILE` on the server.
+The key must match `KALSHI_ENV`. Kalshi [requires an authenticated handshake](https://docs.kalshi.com/getting_started/quick_start_websockets)
+even for public feed messages. Each call filters to 1–10 selected markets, waits
+up to five seconds after subscribing, and closes the connection. An empty
+sample does not mean a market is inactive.
+
+CF Benchmarks tools are distinct from the Predictions list. The index history
+tool accepts a UTC timestamp ending in `Z` and requests a one-hour
+window. Availability depends on your license or Kalshi entitlement. If the
+upstream response exceeds the byte cap, the bridge returns an error, not an
+incomplete series presented as complete.
 
 ## License and provider data
 

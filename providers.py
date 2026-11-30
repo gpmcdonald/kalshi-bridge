@@ -2,7 +2,9 @@
 import base64
 import json
 import os
+import re
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -10,7 +12,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 PROD = "https://external-api.kalshi.com"
 DEMO = "https://external-api.demo.kalshi.co"
-INDEX_IDS = ("BRTI", "BNBUSD_RTI")
+INDEX_PATTERN = r"^[A-Z0-9_-]{1,64}$"
 MARKETS = "/trade-api/v2/margin/markets"
 BENCHMARKS = "/trade-api/v2/cfbenchmarks/values"
 FIXTURE = "FIXTURE - NOT LIVE"
@@ -92,13 +94,41 @@ class Reader:
                             for row in markets[:limit] if isinstance(row, dict)]}
 
     def get_index_value(self, index_id):
-        if index_id not in INDEX_IDS:
-            raise ValueError("Choose BRTI or BNBUSD_RTI")
+        if not isinstance(index_id, str) or not re.fullmatch(INDEX_PATTERN, index_id):
+            raise ValueError("Enter a valid CF Benchmarks index ID")
         if self.env.get("DEMO_FIXTURES") == "1":
             return {"source": FIXTURE, "index_id": index_id, "provider_time": "2026-01-01T00:00:00Z",
                     "payload": {"value": "12345.67"}}
+        return self._read_benchmark("values", {"id": index_id}, index_id)
+
+    def list_benchmark_indices(self):
+        if self.env.get("DEMO_FIXTURES") == "1":
+            return {"source": FIXTURE, "provider_time": "2026-01-01T00:00:00Z",
+                    "payload": [{"id": "BRTI", "name": "Synthetic sample index"}]}
+        return self._read_benchmark("indices", {})
+
+    def get_benchmark_history(self, index_id, timestamp):
+        if not isinstance(index_id, str) or not re.fullmatch(INDEX_PATTERN, index_id):
+            raise ValueError("Enter a valid CF Benchmarks index ID")
+        if not isinstance(timestamp, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z", timestamp):
+            raise ValueError("timestamp must be an ISO 8601 UTC timestamp ending in Z")
+        try:
+            datetime.fromisoformat(timestamp[:-1] + "+00:00")
+        except ValueError:
+            raise ValueError("timestamp is not a valid UTC date or time") from None
+        if self.env.get("DEMO_FIXTURES") == "1":
+            return {"source": FIXTURE, "index_id": index_id, "provider_time": timestamp,
+                    "payload": [{"timestamp": timestamp, "value": "12345.67"}]}
+        return self._read_benchmark("history/values", {"id": index_id, "timespan": "HOUR",
+                                                      "timestamp": timestamp}, index_id)
+
+    def _read_benchmark(self, resource, params, index_id=None):
+        if resource not in {"values", "indices", "history/values"}:
+            raise ValueError("Benchmark resource not available")
         route = self.env.get("CFB_ROUTE", "kalshi")
-        query = "?" + urlencode({"id": index_id})
+        query = "?" + urlencode(params) if params else ""
+        path = "/trade-api/v2/cfbenchmarks/" + resource
         if route == "kalshi":
             key_id = self.env.get("KALSHI_API_KEY_ID")
             key_file = self.env.get("KALSHI_PRIVATE_KEY_FILE")
@@ -112,19 +142,19 @@ class Reader:
                 key = load_pem_private_key(Path(key_file).read_bytes(), password=None)
             except (OSError, ValueError, TypeError):
                 raise ValueError("Could not load the configured Kalshi private key") from None
-            result = self.get(PROD + BENCHMARKS + query,
-                              kalshi_headers(key_id, key, BENCHMARKS)).get("data")
+            result = self.get(PROD + path + query,
+                              kalshi_headers(key_id, key, path)).get("data")
         elif route == "direct":
             user, key = self.env.get("CFB_USERNAME"), self.env.get("CFB_API_KEY")
             if not user or not key:
                 raise ValueError("Set licensed CF Benchmarks credentials on the bridge")
             auth = base64.b64encode(f"{user}:{key}".encode()).decode("ascii")
-            result = self.get("https://www.cfbenchmarks.com/api/v1/values" + query,
+            result = self.get("https://www.cfbenchmarks.com/api/v1/" + resource + query,
                               {"Authorization": "Basic " + auth})
         else:
             raise ValueError("CFB_ROUTE must be kalshi or direct")
         if not isinstance(result, dict) or result.get("error") or "payload" not in result:
             raise ValueError("No benchmark payload returned")
         return {"source": "CF Benchmarks via Kalshi" if route == "kalshi" else "CF Benchmarks direct",
-                "index_id": index_id, "provider_time": result.get("serverTime"),
+                **({"index_id": index_id} if index_id else {}), "provider_time": result.get("serverTime"),
                 "payload": result["payload"]}

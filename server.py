@@ -7,7 +7,8 @@ import re
 import sys
 
 from predictions import PREDICTION_TOOLS, ROUTES, call_prediction
-from providers import INDEX_IDS, Reader
+from providers import INDEX_PATTERN, Reader
+from public_socket import CHANNELS, WS_TOOLS, sample_socket
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 MAX_BODY = 16_384
@@ -18,11 +19,25 @@ TOOLS = [
      "annotations": {"readOnlyHint": True}},
     {"name": "get_index_value", "description": "Read one CF Benchmarks index. Fixtures are not live data.",
      "inputSchema": {"type": "object", "properties": {"index_id": {
-         "type": "string", "enum": list(INDEX_IDS)}},
+         "type": "string", "pattern": INDEX_PATTERN, "description": "For example, BRTI or BNBUSD_RTI."}},
          "required": ["index_id"], "additionalProperties": False},
      "annotations": {"readOnlyHint": True}},
 ]
-TOOLS += PREDICTION_TOOLS
+EXTRA_BENCHMARK_TOOLS = {
+    "list_benchmark_indices": ("List CF Benchmarks indices available through the configured data route.", {}),
+    "get_benchmark_history": ("Read one hour of CF Benchmarks index values. Data access is entitlement-dependent.",
+                              {"index_id": {"type": "string", "pattern": INDEX_PATTERN},
+                               "timestamp": {"type": "string", "description": "UTC ISO 8601 timestamp ending in Z."}}),
+}
+TOOLS += [
+    {"name": name, "description": description,
+     "inputSchema": {"type": "object", "properties": properties, "required": list(properties),
+                     "additionalProperties": False},
+     "annotations": {"readOnlyHint": True}}
+    for name, (description, properties) in EXTRA_BENCHMARK_TOOLS.items()
+]
+
+TOOLS += PREDICTION_TOOLS + WS_TOOLS
 TOOL_BY_NAME = {t["name"]: t for t in TOOLS}
 
 
@@ -49,7 +64,7 @@ def handle(raw, reader):
         version = params.get("protocolVersion")
         result = {"protocolVersion": version if version in VERSIONS else VERSIONS[0],
                   "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "kalshi-bridge", "version": "1.2.0"}}
+                  "serverInfo": {"name": "kalshi-bridge", "version": "1.3.0"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -65,6 +80,11 @@ def handle(raw, reader):
         try:
             if name in ROUTES:
                 data = call_prediction(reader, name, args)
+            elif name in CHANNELS:
+                data = sample_socket(reader.env, name, **args)
+            elif name in EXTRA_BENCHMARK_TOOLS:
+                data = {"list_benchmark_indices": reader.list_benchmark_indices,
+                        "get_benchmark_history": reader.get_benchmark_history}[name](**args)
             else:
                 call = reader.list_perps if name == "list_perps" else reader.get_index_value
                 data = call(**args)

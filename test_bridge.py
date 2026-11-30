@@ -9,7 +9,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from providers import BENCHMARKS, DEMO, FIXTURE, MARKETS, PROD, Reader, kalshi_headers
-from server import create_app, handle
+from predictions import ROUTES
+from public_catalog import PUBLIC_ROUTES, CSV_PARAMS
+from public_socket import CHANNELS, PATH as WS_PATH, sample_socket
+from server import EXTRA_BENCHMARK_TOOLS, create_app, handle
 
 
 def rpc(method, params=None, req_id=1):
@@ -108,7 +111,7 @@ class BridgeTest(unittest.TestCase):
                            cwd=Path(__file__).resolve().parent)
         a, b, c = map(json.loads, p.stdout.splitlines())
         self.assertEqual(a["result"]["protocolVersion"], "2025-11-25")
-        self.assertEqual([t["name"] for t in b["result"]["tools"]], ["list_perps", "get_index_value", *PREDICTION_CASES])
+        self.assertEqual([t["name"] for t in b["result"]["tools"]], ["list_perps", "get_index_value", *EXTRA_BENCHMARK_TOOLS, *PREDICTION_CASES, *PUBLIC_ROUTES, *CHANNELS])
         self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in b["result"]["tools"]))
         self.assertEqual(json.loads(c["result"]["content"][0]["text"])["source"], FIXTURE)
 
@@ -147,6 +150,7 @@ class BridgeTest(unittest.TestCase):
             ("get_market", {"ticker": "../portfolio"}),
             ("get_market_orderbooks", {"tickers": ["TEST", "TEST"]}),
             ("get_trades", {"limit": True}),
+            ("list_historical_markets", {"series_ticker": "TEST", "tickers": ["TEST-A"]}),
             ("get_trades", {"min_ts": 100, "max_ts": 10}),
             ("get_market_candlesticks_batch", {"market_tickers": ["TEST"], **CANDLE, "period_interval": 0}),
             ("get_market_candlesticks_batch", {"market_tickers": ["TEST"], **CANDLE, "end_ts": 1767225600000}),
@@ -156,6 +160,117 @@ class BridgeTest(unittest.TestCase):
             with self.subTest(name=name, args=args):
                 result = handle(json.dumps(rpc("tools/call", {"name": name, "arguments": args})), reader)["result"]
                 self.assertTrue(result["isError"])
+
+    def test_extended_public_catalog_through_http(self):
+        from fastapi.testclient import TestClient
+        self.assertEqual(len({row[1] for row in ROUTES.values()}), 45)
+        token = "f" * 64
+        for name, (_, path, properties, required, defaults) in PUBLIC_ROUTES.items():
+            with self.subTest(tool=name):
+                special = {"start_ts": 1767225600, "end_ts": 1767229200, "period_interval": 60}
+                def value(key, schema):
+                    return special.get(key, {"array": ["TEST-A", "TEST-B"], "integer": 3,
+                                             "boolean": True, "string": "TEST"}[schema["type"]])
+                args = {key: value(key, properties[key]) for key in required}
+                if name in ("list_events", "list_multivariate_events", "list_historical_markets"):
+                    args["tickers"] = ["TEST-A", "TEST-B"]
+                expected_query = {**defaults, **args}
+                for key in args:
+                    if "{" + key + "}" in path:
+                        expected_query.pop(key)
+                for key in CSV_PARAMS.get(name, ()):
+                    if key in args:
+                        expected_query[key] = ",".join(args[key])
+                expected_query = {k: v if isinstance(v, list) else [str(v)] for k, v in expected_query.items()}
+                def request(url, headers):
+                    parsed = urlsplit(url)
+                    self.assertEqual(parsed.scheme + "://" + parsed.netloc, DEMO)
+                    self.assertEqual(parsed.path, "/trade-api/v2" + path.format(**args))
+                    self.assertEqual(parse_qs(parsed.query), expected_query)
+                    self.assertFalse(headers)
+                    return {"example": True}
+                params = {"name": name, "arguments": args}
+                for reader in (Reader({}, request), Reader({"DEMO_FIXTURES": "1"}, lambda *_: self.fail())):
+                    with TestClient(create_app(reader, token)) as client:
+                        response = client.post("/mcp", json=rpc("tools/call", params),
+                                               headers={"Authorization": "Bearer " + token})
+                        self.assertEqual(response.status_code, 200)
+                        data = response.json()["result"]
+                        self.assertFalse(data.get("isError"), data)
+                        payload = json.loads(data["content"][0]["text"])
+                        self.assertEqual(payload["source"], FIXTURE if reader.env else "Kalshi Predictions demo")
+        for name in ("create_order_v2", "get_balance", "get_api_keys", "get_fills", "cancel_all_orders"):
+            reply = handle(json.dumps(rpc("tools/call", {"name": name})), Reader({}))
+            self.assertEqual(reply["error"]["code"], -32602)
+
+    def test_cfb_indices_and_history_use_fixed_gets(self):
+        calls = []
+        def fake(url, headers):
+            calls.append(url)
+            self.assertEqual(headers["Authorization"], "Basic ZXhhbXBsZTpmYWtl")
+            return {"serverTime": "fixture", "payload": [{"value": "123.45"}]}
+        reader = Reader({"CFB_ROUTE": "direct", "CFB_USERNAME": "example", "CFB_API_KEY": "fake"}, fake)
+        self.assertEqual(reader.list_benchmark_indices()["payload"][0]["value"], "123.45")
+        ts = "2026-01-01T00:00:00Z"
+        self.assertEqual(reader.get_benchmark_history("BNBUSD_RTI", ts)["index_id"], "BNBUSD_RTI")
+        self.assertEqual(calls[0], "https://www.cfbenchmarks.com/api/v1/indices")
+        parsed = urlsplit(calls[1])
+        self.assertEqual(parsed.path, "/api/v1/history/values")
+        self.assertEqual(parse_qs(parsed.query), {"id": ["BNBUSD_RTI"], "timespan": ["HOUR"], "timestamp": [ts]})
+        with self.assertRaises(ValueError):
+            reader.get_benchmark_history("BRTI", "2026-02-30T00:00:00Z")
+        self.assertEqual(len(calls), 2)
+
+    def test_public_socket_fixture_http(self):
+        from fastapi.testclient import TestClient
+        token = "f" * 64
+        with TestClient(create_app(Reader({"DEMO_FIXTURES": "1"}), token)) as client:
+            for name, channel in CHANNELS.items():
+                args = {"market_tickers": ["TEST-A"]}
+                r = client.post("/mcp", json=rpc("tools/call", {"name": name, "arguments": args}),
+                                headers={"Authorization": "Bearer " + token}).json()["result"]
+                result = json.loads(r["content"][0]["text"])
+                self.assertEqual(result["source"], FIXTURE)
+                self.assertEqual(result["channel"], channel)
+                self.assertEqual(result["messages"][0]["market_ticker"], "TEST-A")
+
+    def test_public_socket_connection_signs_path_and_filters_and_closes(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        key = ed25519.Ed25519PrivateKey.generate()
+        for name, channel in CHANNELS.items():
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "fixture.pem"
+                path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                   serialization.NoEncryption()))
+                test = self
+                closed = []
+                class Peer:
+                    def __enter__(self):
+                        return self
+                    def __exit__(self, *_):
+                        closed.append(True)
+                    def send(self, msg):
+                        test.assertEqual(json.loads(msg), {"id": 1, "cmd": "subscribe",
+                                         "params": {"channels": [channel], "market_tickers": ["TEST"]}})
+                    def recv(self, timeout):
+                        test.assertTrue(0 < timeout <= 3)
+                        return json.dumps(next(frames))
+                frames = iter([{"type": "subscribed"}, {"type": "fill", "msg": {"market_ticker": "TEST"}},
+                               {"type": channel, "msg": {"market_ticker": "OTHER"}},
+                               {"type": channel, "msg": {"market_ticker": "TEST"}}])
+                def connect(url, additional_headers, **kwargs):
+                    self.assertEqual(url, "wss://external-api-ws.demo.kalshi.co" + WS_PATH)
+                    self.assertIsNone(kwargs["proxy"])
+                    self.assertEqual(additional_headers["KALSHI-ACCESS-KEY"], "example")
+                    key.public_key().verify(base64.b64decode(additional_headers["KALSHI-ACCESS-SIGNATURE"]),
+                         (additional_headers["KALSHI-ACCESS-TIMESTAMP"] + "GET" + WS_PATH).encode())
+                    return Peer()
+                env = {"KALSHI_WS_KEY_ID": "example", "KALSHI_WS_PRIVATE_KEY_FILE": str(path)}
+                observed = sample_socket(env, name, ["TEST"], limit=1, connect=connect)
+                self.assertEqual(observed["messages"], [{"market_ticker": "TEST"}])
+                self.assertFalse(observed["window_ended"])
+                self.assertTrue(closed)
 
     def test_fastapi_transport_and_access_controls(self):
         from fastapi.testclient import TestClient
@@ -177,7 +292,7 @@ class BridgeTest(unittest.TestCase):
                 **auth, "Content-Type": "application/json"}).status_code, 413)
             self.assertEqual(client.get("/docs").status_code, 404)
             listing = client.post("/mcp", json=rpc("tools/list"), headers=auth)
-            self.assertEqual(len(listing.json()["result"]["tools"]), 15)
+            self.assertEqual(len(listing.json()["result"]["tools"]), 51)
             data = client.post("/mcp", json=rpc("tools/call", {"name": "list_perps"}), headers=auth)
             self.assertEqual(data.status_code, 200)
             self.assertEqual(json.loads(data.json()["result"]["content"][0]["text"])["source"], FIXTURE)
