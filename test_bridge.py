@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from providers import BENCHMARKS, DEMO, FIXTURE, MARKETS, PROD, Reader, kalshi_headers
 from server import create_app, handle
@@ -13,6 +14,31 @@ from server import create_app, handle
 
 def rpc(method, params=None, req_id=1):
     return {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}}
+
+
+CANDLE = {"start_ts": 1767225600, "end_ts": 1767229200, "period_interval": 60}
+PREDICTION_CASES = {
+    "get_exchange_status": ("/exchange/status", {}, {}),
+    "get_exchange_schedule": ("/exchange/schedule", {}, {}),
+    "get_user_data_timestamp": ("/exchange/user_data_timestamp", {}, {}),
+    "get_series_fee_changes": ("/series/fee_changes", {"series_ticker": "TEST", "show_historical": True},
+                               {"series_ticker": ["TEST"], "show_historical": ["true"]}),
+    "get_series": ("/series/TEST", {"series_ticker": "TEST"}, {}),
+    "list_series": ("/series", {"category": "Sports & Games", "limit": 1}, {"category": ["Sports & Games"]}),
+    "get_market": ("/markets/TEST-A", {"ticker": "TEST-A"}, {}),
+    "list_markets": ("/markets", {"status": "open", "cursor": "a+b/="},
+                     {"status": ["open"], "cursor": ["a+b/="], "limit": ["100"]}),
+    "get_trades": ("/markets/trades", {"ticker": "TEST-A", "is_block_trade": False},
+                   {"ticker": ["TEST-A"], "is_block_trade": ["false"], "limit": ["100"]}),
+    "get_market_orderbook": ("/markets/TEST-A/orderbook", {"ticker": "TEST-A"}, {"depth": ["10"]}),
+    "get_market_orderbooks": ("/markets/orderbooks", {"tickers": ["TEST-A", "TEST-B"]},
+                              {"tickers": ["TEST-A", "TEST-B"]}),
+    "get_market_candlesticks": ("/series/TEST/markets/TEST-A/candlesticks",
+                                {"series_ticker": "TEST", "ticker": "TEST-A", **CANDLE},
+                                {k: [str(v)] for k, v in CANDLE.items()}),
+    "get_market_candlesticks_batch": ("/markets/candlesticks", {"market_tickers": ["TEST-A", "TEST-B"], **CANDLE},
+                                      {"market_tickers": ["TEST-A,TEST-B"], **{k: [str(v)] for k, v in CANDLE.items()}}),
+}
 
 
 class BridgeTest(unittest.TestCase):
@@ -82,9 +108,54 @@ class BridgeTest(unittest.TestCase):
                            cwd=Path(__file__).resolve().parent)
         a, b, c = map(json.loads, p.stdout.splitlines())
         self.assertEqual(a["result"]["protocolVersion"], "2025-11-25")
-        self.assertEqual([t["name"] for t in b["result"]["tools"]], ["list_perps", "get_index_value"])
+        self.assertEqual([t["name"] for t in b["result"]["tools"]], ["list_perps", "get_index_value", *PREDICTION_CASES])
         self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in b["result"]["tools"]))
         self.assertEqual(json.loads(c["result"]["content"][0]["text"])["source"], FIXTURE)
+
+    def test_prediction_http_calls_construct_exact_allowlisted_get_urls(self):
+        from fastapi.testclient import TestClient
+        for name, (path, args, query) in PREDICTION_CASES.items():
+            with self.subTest(name=name):
+                def upstream(url, headers):
+                    parsed = urlsplit(url)
+                    self.assertEqual(f"{parsed.scheme}://{parsed.netloc}", PROD)
+                    self.assertEqual(parsed.path, "/trade-api/v2" + path)
+                    self.assertEqual(parse_qs(parsed.query), query)
+                    self.assertEqual(headers, {})
+                    return {"series": [{"ticker": "A"}, {"ticker": "B"}]} if name == "list_series" else {"ok": True}
+                token = "a" * 64
+                with TestClient(create_app(Reader({"KALSHI_ENV": "production",
+                                                   "KALSHI_API_KEY_ID": "never-forward"}, upstream), token)) as client:
+                    doc = client.post("/mcp", headers={"Authorization": "Bearer " + token},
+                                      json=rpc("tools/call", {"name": name, "arguments": args})).json()
+                result = doc["result"]
+                self.assertFalse(result.get("isError"), result)
+                data = json.loads(result["content"][0]["text"])
+                self.assertEqual(data["source"], "Kalshi Predictions production")
+                if name == "list_series":
+                    self.assertEqual(data["data"], {"series": [{"ticker": "A"}], "truncated": True})
+
+    def test_prediction_fixtures_and_validation_never_contact_upstream(self):
+        def never(*args):
+            self.fail("Unexpected upstream request")
+        reader = Reader({"DEMO_FIXTURES": "1"}, never)
+        for name, (_, args, _) in PREDICTION_CASES.items():
+            with self.subTest(name=name):
+                result = handle(json.dumps(rpc("tools/call", {"name": name, "arguments": args})), reader)["result"]
+                self.assertEqual(json.loads(result["content"][0]["text"])["source"], FIXTURE)
+        for name, args in (
+            ("get_market", {"ticker": "../portfolio"}),
+            ("get_market_orderbooks", {"tickers": ["TEST", "TEST"]}),
+            ("get_trades", {"limit": True}),
+            ("get_trades", {"min_ts": 100, "max_ts": 10}),
+            ("get_market_candlesticks_batch", {"market_tickers": ["TEST"], **CANDLE, "period_interval": 0}),
+            ("get_market_candlesticks_batch", {"market_tickers": ["TEST"], **CANDLE, "end_ts": 1767225600000}),
+            ("get_market_candlesticks_batch", {"market_tickers": ["A", "B"], **CANDLE,
+                                              "end_ts": 1768225600, "period_interval": 1}),
+        ):
+            with self.subTest(name=name, args=args):
+                result = handle(json.dumps(rpc("tools/call", {"name": name, "arguments": args})), reader)["result"]
+                self.assertTrue(result["isError"])
 
     def test_fastapi_transport_and_access_controls(self):
         from fastapi.testclient import TestClient
@@ -106,7 +177,7 @@ class BridgeTest(unittest.TestCase):
                 **auth, "Content-Type": "application/json"}).status_code, 413)
             self.assertEqual(client.get("/docs").status_code, 404)
             listing = client.post("/mcp", json=rpc("tools/list"), headers=auth)
-            self.assertEqual(len(listing.json()["result"]["tools"]), 2)
+            self.assertEqual(len(listing.json()["result"]["tools"]), 15)
             data = client.post("/mcp", json=rpc("tools/call", {"name": "list_perps"}), headers=auth)
             self.assertEqual(data.status_code, 200)
             self.assertEqual(json.loads(data.json()["result"]["content"][0]["text"])["source"], FIXTURE)

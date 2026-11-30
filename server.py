@@ -6,6 +6,7 @@ import os
 import re
 import sys
 
+from predictions import PREDICTION_TOOLS, ROUTES, call_prediction
 from providers import INDEX_IDS, Reader
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -21,6 +22,7 @@ TOOLS = [
          "required": ["index_id"], "additionalProperties": False},
      "annotations": {"readOnlyHint": True}},
 ]
+TOOLS += PREDICTION_TOOLS
 TOOL_BY_NAME = {t["name"]: t for t in TOOLS}
 
 
@@ -47,7 +49,7 @@ def handle(raw, reader):
         version = params.get("protocolVersion")
         result = {"protocolVersion": version if version in VERSIONS else VERSIONS[0],
                   "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "kalshi-bridge", "version": "1.1.0"}}
+                  "serverInfo": {"name": "kalshi-bridge", "version": "1.2.0"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -61,8 +63,11 @@ def handle(raw, reader):
                 or not set(schema.get("required", [])) <= args.keys()):
             return error(req_id, -32602, "Invalid tool arguments")
         try:
-            call = reader.list_perps if name == "list_perps" else reader.get_index_value
-            data = call(**args)
+            if name in ROUTES:
+                data = call_prediction(reader, name, args)
+            else:
+                call = reader.list_perps if name == "list_perps" else reader.get_index_value
+                data = call(**args)
             result = {"content": [{"type": "text", "text": json.dumps(data, allow_nan=False)}]}
         except ValueError as exc:
             result = {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
